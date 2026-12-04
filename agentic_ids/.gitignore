@@ -6,3 +6,5 @@ _pktcache/
 *.packets.csv.gz
 feats*.csv
 runs/
+__pycache__/
+*.pyc
