@@ -1,0 +1,8 @@
+# local data, never commit captures or derived tables
+data/
+_pktcache/
+*.pcap
+*.pcapng
+*.packets.csv.gz
+feats*.csv
+runs/
