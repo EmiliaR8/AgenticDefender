@@ -188,8 +188,13 @@ FEATURE_COLS = [
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pcap", required=True)
-    ap.add_argument("--label", choices=["benign", "attacker"], required=True,
-                    help="class for this capture (one agent per capture)")
+    ap.add_argument("--label", choices=["benign", "attacker"],
+                    help="class for the WHOLE capture (one agent per capture). "
+                         "Use this OR --attacker-ip/--benign-ip, not both.")
+    ap.add_argument("--attacker-ip", action="append", default=[],
+                    help="source IP(s) of the attacker agent; rows from these are labelled attacker (repeatable)")
+    ap.add_argument("--benign-ip", action="append", default=[],
+                    help="source IP(s) of the benign agent; rows from these are labelled benign (repeatable)")
     ap.add_argument("--session", required=True, help="session id, e.g. s1 (for group-split)")
     ap.add_argument("--window", type=float, default=60.0, help="window seconds (default 60)")
     ap.add_argument("--out", required=True)
@@ -198,10 +203,27 @@ def main():
     args = ap.parse_args()
 
     cache = Path(args.cache_dir) if args.cache_dir else Path(args.pcap).resolve().parent / "_pktcache"
+    by_ip = bool(args.attacker_ip or args.benign_ip)
+    if by_ip and args.label:
+        raise SystemExit("Use --label OR --attacker-ip/--benign-ip, not both.")
+    if not by_ip and not args.label:
+        raise SystemExit("Give --label (whole capture) or --attacker-ip/--benign-ip (mixed capture).")
+
     pkts = prepare(run_tshark(args.pcap, cache))
     feats = window_features(pkts, args.window)
-    feats["label"] = 1 if args.label == "attacker" else 0
-    feats["class_name"] = args.label
+
+    if by_ip:
+        att, ben = set(args.attacker_ip), set(args.benign_ip)
+        lab = feats["src_ip"].map(lambda ip: 1 if ip in att else (0 if ip in ben else -1))
+        n_drop = int((lab == -1).sum())
+        feats = feats[lab != -1].copy()
+        feats["label"] = lab[lab != -1].values
+        feats["class_name"] = feats["label"].map({1: "attacker", 0: "benign"})
+        print(f"  per-IP labelling: attacker={att} benign={ben}; "
+              f"dropped {n_drop} background rows (other hosts)")
+    else:
+        feats["label"] = 1 if args.label == "attacker" else 0
+        feats["class_name"] = args.label
     feats["session"] = args.session
     feats["pcap"] = Path(args.pcap).name
 
@@ -212,7 +234,8 @@ def main():
         feats.to_csv(out, mode="a", header=False, index=False)
     else:
         feats.to_csv(out, index=False)
-    print(f"{args.pcap}: {len(feats)} windows ({args.label}), window={args.window}s -> {out}")
+    dist = feats["class_name"].value_counts().to_dict()
+    print(f"{args.pcap}: {len(feats)} windows {dist}, window={args.window}s -> {out}")
     # quick glance
     with pd.option_context("display.width", 180, "display.max_columns", 30):
         print(feats[["syns_sent", "failed_ratio", "rst_per_syn", "distinct_dst_ports",
